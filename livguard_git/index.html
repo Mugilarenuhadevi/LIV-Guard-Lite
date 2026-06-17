@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>LIV-GUARD PHC Dashboard</title>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+body{font-family:Arial;background:#f3f6fb;margin:0;}
+.header{background:#2b6cb0;color:white;padding:15px;font-size:24px;text-align:center;}
+.cards{display:flex;justify-content:space-around;margin:20px;}
+.card{background:white;padding:20px;border-radius:10px;width:200px;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,0.2);}
+.section{display:flex;margin:20px;}
+.box{background:white;padding:20px;margin:10px;border-radius:10px;flex:1;box-shadow:0 2px 8px rgba(0,0,0,0.2);}
+table{width:100%;border-collapse:collapse;}
+th,td{padding:10px;border-bottom:1px solid #ddd;text-align:center;}
+.high{color:red;font-weight:bold;}
+.medium{color:orange;font-weight:bold;}
+.safe{color:green;font-weight:bold;}
+</style>
+</head>
+<body>
+<div class="header">LIV-GUARD Lite – PHC Monitoring Dashboard</div>
+<div style="margin:20px">
+Select Patient :
+<select id="patientSelect">
+<option value="all">All Patients</option>
+<option value="patient1">Patient 1</option>
+<option value="patient2">Patient 2</option>
+<option value="patient3">Patient 3</option>
+<option value="patient4">Patient 4</option>
+</select>
+</div>
+
+<div class="cards">
+<div class="card"><h3>Total Screened</h3><h1 id="total">0</h1></div>
+<div class="card"><h3>Safe</h3><h1 id="safe">0</h1></div>
+<div class="card"><h3>Medium</h3><h1 id="medium">0</h1></div>
+<div class="card"><h3>High Risk</h3><h1 id="high">0</h1></div>
+</div>
+
+<div class="section">
+<div class="box">
+<h3>Current Patient Data</h3>
+<table>
+<tr><th>Patient</th><th>SO2</th><th>NH3</th><th>Risk</th><th>Status</th></tr>
+<tbody id="tableData"></tbody>
+</table>
+</div>
+
+<div class="box">
+<h3>Liver Stress Trend</h3>
+<canvas id="trendChart"></canvas>
+</div>
+</div>
+
+<div class="section">
+<div class="box">
+<h3>Risk Distribution</h3>
+<canvas id="riskChart"></canvas>
+</div>
+
+<div class="box">
+<h3>Alerts</h3>
+<div id="alertBox">No alerts</div>
+<button onclick="exportCSV()">Export CSV</button>
+</div>
+</div>
+
+<script>
+// FIREBASE CONFIG
+const firebaseConfig = {
+apiKey:"AIzaSyB6PZhOzrV4rNg876TFWz_gqXzOtcEWkW4",
+authDomain:"healthdetector-1fa06.firebaseapp.com",
+databaseURL:"https://healthdetector-1fa06-default-rtdb.asia-southeast1.firebasedatabase.app",
+projectId:"healthdetector-1fa06"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+let safe=0, medium=0, high=0;
+let selectedPatient="all";
+const table = document.getElementById("tableData");
+
+// CHART INIT
+let trendChart = new Chart(document.getElementById("trendChart"), {
+    type:"line",
+    data:{labels:[], datasets:[{label:"Risk Score", data:[], borderColor:"blue", tension:0.3}]},
+    options:{responsive:true, plugins:{legend:{display:true}}}
+});
+let riskChart = new Chart(document.getElementById("riskChart"), {
+    type:"bar",
+    data:{labels:["Safe","Medium","High"], datasets:[{data:[0,0,0], backgroundColor:["green","orange","red"]}]},
+    options:{responsive:true}
+});
+
+// UPDATE DASHBOARD
+function updateDashboard(){
+    table.innerHTML="";
+    safe=0; medium=0; high=0;
+    let total=0;
+    let trendLabels=[], trendData=[];
+    let highAlertSpoken=false; // alert voice single time
+
+    db.ref("liverData").once("value").then(snapshot=>{
+        snapshot.forEach(date=>{
+            date.forEach(patient=>{
+                let patientID = patient.key;
+                if(selectedPatient!="all" && selectedPatient!=patientID) return;
+
+                patient.forEach(time=>{
+                    let data = time.val();
+                    table.innerHTML += `<tr>
+                        <td>${patientID}</td>
+                        <td>${data.SpO2}</td>
+                        <td>${data.NH3}</td>
+                        <td>${data.RISK}</td>
+                        <td class="${data.status.toLowerCase()}">${data.status}</td>
+                    </tr>`;
+                    total++;
+                    trendLabels.push(time.key);
+                    trendData.push(Number(data.RISK));
+
+                    if(data.status=="NORMAL") safe++;
+                    if(data.status=="MEDIUM") medium++;
+                    if(data.status=="HIGH"){
+                        high++;
+                        document.getElementById("alertBox").innerText="⚠ High Risk Patient Detected";
+                        if(!highAlertSpoken){
+                            highAlertSpoken=true;
+                            setTimeout(()=>{
+                                speechSynthesis.speak(new SpeechSynthesisUtterance("Warning High Risk Patient"));
+                            },200);
+                        }
+                    }
+                });
+            });
+        });
+
+        // Sort chart by numeric timestamp
+        let sorted = trendLabels.map((label,i)=>({label,labelData:trendData[i]}))
+                                .sort((a,b)=>Number(a.label)-Number(b.label));
+        trendChart.data.labels = sorted.map(x=>x.label);
+        trendChart.data.datasets[0].data = sorted.map(x=>x.labelData);
+        trendChart.update();
+
+        document.getElementById("total").innerText=total;
+        document.getElementById("safe").innerText=safe;
+        document.getElementById("medium").innerText=medium;
+        document.getElementById("high").innerText=high;
+
+        riskChart.data.datasets[0].data=[safe,medium,high];
+        riskChart.update();
+    });
+}
+
+// INITIAL LOAD
+updateDashboard();
+
+// DROPDOWN CHANGE
+document.getElementById("patientSelect").addEventListener("change",function(){
+    selectedPatient=this.value;
+    updateDashboard();
+});
+
+// EXPORT CSV
+function exportCSV(){
+    let rows=document.querySelectorAll("table tr");
+    let csv=[];
+    rows.forEach(row=>{
+        let cols=row.querySelectorAll("td,th");
+        let data=[];
+        cols.forEach(col=>data.push(col.innerText));
+        csv.push(data.join(","));
+    });
+    let blob=new Blob([csv.join("\n")]);
+    let a=document.createElement("a");
+    a.href=URL.createObjectURL(blob);
+    a.download="liver_report.csv";
+    a.click();
+}
+</script>
+</body>
+</html>
